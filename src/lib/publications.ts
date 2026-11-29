@@ -8,7 +8,7 @@ import { z } from "zod";
 export const VENUE_TYPES = ["journal", "conference", "workshop", "preprint"] as const;
 export type VenueType = (typeof VENUE_TYPES)[number];
 
-export const VENUE_STATUSES = ["published", "accepted", "under_review"] as const;
+export const VENUE_STATUSES = ["published", "accepted", "under_review", "in_preparation"] as const;
 export type VenueStatus = (typeof VENUE_STATUSES)[number];
 
 export const VENUE_TYPE_LABELS: Record<VenueType, string> = {
@@ -22,13 +22,15 @@ export const VENUE_STATUS_LABELS: Record<VenueStatus, string> = {
   published: "Published",
   accepted: "Accepted (to appear)",
   under_review: "Under review",
+  in_preparation: "In preparation",
 };
 
 export const venueSchema = z.object({
   type: z.enum(VENUE_TYPES),
   status: z.enum(VENUE_STATUSES),
   // Short name as people cite it: "NeurIPS", "Nature Health", "arXiv".
-  // Optional only so a double-blind submission can stay anonymous.
+  // Optional so a double-blind submission can stay anonymous; for work in
+  // preparation it's the venue being targeted, if any.
   name: z.string().trim().default(""),
   year: z.string().trim().default(""),
   track: z.string().trim().default(""),
@@ -71,10 +73,51 @@ export const publicationInputSchema = z.object({
 export type PublicationInput = z.input<typeof publicationInputSchema>;
 
 // Venues shown strongest-first: published work, then accepted, then pending.
-const STATUS_RANK: Record<VenueStatus, number> = { published: 0, accepted: 1, under_review: 2 };
+const STATUS_RANK: Record<VenueStatus, number> = {
+  published: 0,
+  accepted: 1,
+  under_review: 2,
+  in_preparation: 3,
+};
 
 export function sortVenues(venues: Venue[]): Venue[] {
   return [...venues].sort((a, b) => STATUS_RANK[a.status] - STATUS_RANK[b.status]);
+}
+
+// ---- Sections ---------------------------------------------------------------
+
+// A paper's section follows from its venues, so it moves on its own when a
+// venue's status changes: mark a submission accepted and it becomes Published.
+export const PUBLICATION_SECTIONS = [
+  "published",
+  "under_review",
+  "preprint",
+  "in_preparation",
+] as const;
+export type PublicationSection = (typeof PUBLICATION_SECTIONS)[number];
+
+export const PUBLICATION_SECTION_LABELS: Record<PublicationSection, string> = {
+  published: "Published",
+  under_review: "Under review",
+  preprint: "Preprints",
+  in_preparation: "In preparation",
+};
+
+/**
+ * The strongest standing a paper has: peer-reviewed acceptance anywhere beats a
+ * pending submission, which beats a preprint alone. A paper with no venue yet
+ * is still being written.
+ */
+export function publicationSection(venues: Venue[]): PublicationSection {
+  const reviewed = venues.filter((v) => v.type !== "preprint");
+  if (reviewed.some((v) => v.status === "published" || v.status === "accepted")) {
+    return "published";
+  }
+  if (venues.some((v) => v.status === "under_review")) return "under_review";
+  if (venues.some((v) => v.type === "preprint" && v.status !== "in_preparation")) {
+    return "preprint";
+  }
+  return "in_preparation";
 }
 
 /** "NeurIPS 2025", or "Under review" when the venue is anonymous. */

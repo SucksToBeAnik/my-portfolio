@@ -1,7 +1,13 @@
 import { AuthorList } from "@/components/publications/AuthorList";
 import { PublicationActions } from "@/components/publications/PublicationActions";
 import { VenueBadge } from "@/components/publications/VenueBadge";
-import { type Author, type PublicationLink, sortVenues, type Venue } from "@/lib/publications";
+import {
+  type Author,
+  type PublicationLink,
+  type PublicationSection,
+  sortVenues,
+  type Venue,
+} from "@/lib/publications";
 
 export interface PublicationView {
   id: number;
@@ -14,13 +20,25 @@ export interface PublicationView {
   description: string | null;
 }
 
-export function PublicationEntry({ pub, year }: { pub: PublicationView; year: string }) {
+export function PublicationEntry({
+  pub,
+  year,
+  section,
+}: {
+  pub: PublicationView;
+  year: string;
+  section: PublicationSection;
+}) {
   // The primary paper link doubles as the first "paper" resource link.
   const links: PublicationLink[] = pub.url
     ? [{ kind: "pdf", url: pub.url }, ...pub.links]
     : pub.links;
   const deduped = links.filter((l, i) => links.findIndex((o) => o.url === l.url) === i);
-  const venue = sortVenues(pub.venues)[0];
+  // A blank "in preparation" venue only repeats the section heading.
+  const venues = sortVenues(pub.venues).filter(
+    (v) => v.status !== "in_preparation" || v.name || v.track || v.note || v.url,
+  );
+  const venue = venues[0];
   const venueLabel = venue ? [venue.name, venue.year].filter(Boolean).join(" ") : "";
 
   return (
@@ -51,10 +69,14 @@ export function PublicationEntry({ pub, year }: { pub: PublicationView; year: st
         </div>
         {/* Venues on the left, actions pinned to the right of the first one. */}
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1.5">
-          {pub.venues.length > 0 && (
+          {venues.length > 0 && (
             <div className="min-w-0 space-y-1">
-              {sortVenues(pub.venues).map((v, i) => (
-                <VenueBadge key={`${v.name}-${v.year}-${i}`} venue={v} />
+              {venues.map((v, i) => (
+                <VenueBadge
+                  key={`${v.name}-${v.year}-${i}`}
+                  venue={v}
+                  hideTag={section === "under_review" && v.status === "under_review"}
+                />
               ))}
             </div>
           )}

@@ -1,14 +1,28 @@
 import { VenueMarker } from "@/components/publications/VenueMarker";
-import { VENUE_TYPE_LABELS, type Venue, venueTitle } from "@/lib/publications";
+import { VENUE_TYPE_LABELS, type Venue, type VenueStatus, venueTitle } from "@/lib/publications";
+
+// Shown after the venue name when its status isn't plain "published".
+const TAGS: Partial<Record<VenueStatus, string>> = {
+  accepted: "to appear",
+  under_review: "under review",
+  in_preparation: "target",
+};
 
 // One line per venue: the marker shape says what kind, the name says which one.
 // No border — the name carries the weight, everything after it stays muted.
-export function VenueBadge({ venue }: { venue: Venue }) {
-  const pending = venue.status === "under_review";
-  const name = venueTitle(venue) || "Under review";
+export function VenueBadge({
+  venue,
+  hideTag = false,
+}: {
+  venue: Venue;
+  /** The section heading already states this venue's status. */
+  hideTag?: boolean;
+}) {
+  const title = venueTitle(venue);
+  // An anonymous submission still says where it stands.
+  const name = title || (venue.status === "in_preparation" ? "In preparation" : "Under review");
   const extras = [venue.track, venue.note].filter(Boolean);
-  const tag =
-    pending && venueTitle(venue) ? "under review" : venue.status === "accepted" ? "to appear" : "";
+  const tag = title && !hideTag ? TAGS[venue.status] : undefined;
 
   return (
     <p className="flex min-w-0 items-baseline gap-2 text-[13px] leading-snug">

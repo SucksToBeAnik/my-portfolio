@@ -7,7 +7,12 @@ import { getConfig, setConfig } from "@/actions/site-config";
 import { db } from "@/db";
 import { microblogs, projects, publications, researchInterests } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
-import { sortVenues, venueTitle } from "@/lib/publications";
+import {
+  publicationSection,
+  sortVenues,
+  VENUE_STATUS_LABELS,
+  venueTitle,
+} from "@/lib/publications";
 import {
   RESEARCH_STATEMENT_KEY,
   type RelatedItem,
@@ -86,13 +91,21 @@ async function loadRefResolver() {
     publication: (id) => {
       const p = pubs.find((x) => x.id === id);
       if (!p) return null;
-      const venue = sortVenues(p.venues ?? [])[0];
+      const venues = p.venues ?? [];
+      const venue = sortVenues(venues)[0];
+      const name = venue ? venueTitle(venue) : "";
+      const section = publicationSection(venues);
       return {
         kind: "publication",
         title: p.title,
         href: p.url,
         external: true,
-        detail: venue ? venueTitle(venue) || null : null,
+        // Published work and preprints ("arXiv 2025") go by the venue alone;
+        // anything pending says so, so a submission never reads as an acceptance.
+        detail:
+          section === "published" || section === "preprint"
+            ? name || null
+            : [VENUE_STATUS_LABELS[section], name].filter(Boolean).join(" · "),
       };
     },
     post: (id) => {

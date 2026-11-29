@@ -19,9 +19,13 @@ import { LinksEditor } from "@/components/publications/LinksEditor";
 import { VenuesEditor } from "@/components/publications/VenuesEditor";
 import { Spinner } from "@/components/Spinner";
 import {
+  PUBLICATION_SECTION_LABELS,
+  PUBLICATION_SECTIONS,
   type PublicationLink,
   parseAuthors,
+  publicationSection,
   SELF_AUTHOR_NAMES,
+  VENUE_STATUS_LABELS,
   type Venue,
   venueTitle,
 } from "@/lib/publications";
@@ -66,13 +70,15 @@ function toForm(item: Item): Form {
 function venueSummary(venues: Venue[] | null): string {
   return (venues ?? [])
     .map((v) =>
-      v.status === "under_review"
-        ? `Under review${v.name ? ` · ${venueTitle(v)}` : ""}`
-        : venueTitle(v),
+      v.status === "published"
+        ? venueTitle(v)
+        : [VENUE_STATUS_LABELS[v.status], venueTitle(v)].filter(Boolean).join(" · "),
     )
     .filter(Boolean)
     .join(" · ");
 }
+
+const sectionOf = (item: Item) => publicationSection(item.venues ?? []);
 
 export default function PublicationsPage() {
   const qc = useQueryClient();
@@ -158,14 +164,25 @@ export default function PublicationsPage() {
     onSettled: () => qc.invalidateQueries({ queryKey: ["publications"] }),
   });
 
+  // Sections follow from venue status, so a paper is only reordered within its
+  // own; the stored order is the sections laid end to end.
+  const groups = PUBLICATION_SECTIONS.map((section) => ({
+    section,
+    items: items.filter((item) => sectionOf(item) === section),
+  })).filter((g) => g.items.length > 0);
+
   function handleDragEnd(result: DropResult) {
-    if (!result.destination) return;
-    const reordered = Array.from(items);
-    const [moved] = reordered.splice(result.source.index, 1);
-    reordered.splice(result.destination.index, 0, moved);
+    const { source, destination } = result;
+    if (!destination || destination.droppableId !== source.droppableId) return;
+    const reordered = groups.flatMap(({ section, items: group }) => {
+      if (section !== source.droppableId) return group;
+      const next = Array.from(group);
+      const [moved] = next.splice(source.index, 1);
+      next.splice(destination.index, 0, moved);
+      return next;
+    });
     qc.setQueryData<Item[]>(["publications"], reordered);
-    const updates = reordered.map((item, i) => ({ id: item.id, sortOrder: i }));
-    reorderMut.mutate(updates);
+    reorderMut.mutate(reordered.map((item, i) => ({ id: item.id, sortOrder: i })));
   }
 
   const isPending = createMut.isPending || updateMut.isPending;
@@ -192,58 +209,69 @@ export default function PublicationsPage() {
       </div>
 
       <DragDropContext onDragEnd={handleDragEnd}>
-        <Droppable droppableId="publications">
-          {(provided) => (
-            <div ref={provided.innerRef} {...provided.droppableProps} className="space-y-1">
-              {items.map((item, index) => (
-                <Draggable key={item.id} draggableId={String(item.id)} index={index}>
-                  {(provided, snapshot) => (
-                    <div
-                      ref={provided.innerRef}
-                      {...provided.draggableProps}
-                      className={`flex items-center px-4 py-3 border rounded-xl transition-colors ${snapshot.isDragging ? "border-hairline bg-hover-bg shadow-lg" : "border-hairline hover:bg-hover-bg"}`}
-                    >
-                      <div
-                        {...provided.dragHandleProps}
-                        className="mr-3 flex items-center shrink-0 p-2 -ml-2 rounded-lg hover:bg-hover-bg transition-colors cursor-grab active:cursor-grabbing"
-                      >
-                        <DotsSixVertical weight="thin" className="w-4 h-4 text-fg/50" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium truncate">{item.title}</p>
-                        {venueSummary(item.venues) && (
-                          <p className="text-xs text-fg/50 truncate">{venueSummary(item.venues)}</p>
+        <div className="space-y-6">
+          {groups.map(({ section, items: group }) => (
+            <div key={section} className="space-y-2">
+              <p className="px-1 font-mono text-[10px] uppercase tracking-wider text-fg/40">
+                {PUBLICATION_SECTION_LABELS[section]} · {group.length}
+              </p>
+              <Droppable droppableId={section}>
+                {(provided) => (
+                  <div ref={provided.innerRef} {...provided.droppableProps} className="space-y-1">
+                    {group.map((item, index) => (
+                      <Draggable key={item.id} draggableId={String(item.id)} index={index}>
+                        {(provided, snapshot) => (
+                          <div
+                            ref={provided.innerRef}
+                            {...provided.draggableProps}
+                            className={`flex items-center px-4 py-3 border rounded-xl transition-colors ${snapshot.isDragging ? "border-hairline bg-hover-bg shadow-lg" : "border-hairline hover:bg-hover-bg"}`}
+                          >
+                            <div
+                              {...provided.dragHandleProps}
+                              className="mr-3 flex items-center shrink-0 p-2 -ml-2 rounded-lg hover:bg-hover-bg transition-colors cursor-grab active:cursor-grabbing"
+                            >
+                              <DotsSixVertical weight="thin" className="w-4 h-4 text-fg/50" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-medium truncate">{item.title}</p>
+                              {venueSummary(item.venues) && (
+                                <p className="text-xs text-fg/50 truncate">
+                                  {venueSummary(item.venues)}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex gap-1.5 shrink-0 ml-3">
+                              <button
+                                onClick={() => {
+                                  setForm(toForm(item));
+                                  setEditId(item.id);
+                                  setDrawerOpen(true);
+                                }}
+                                className="p-2.5 text-fg/60 hover:text-fg hover:bg-hover-bg rounded-lg transition-all"
+                              >
+                                <PencilSimple weight="thin" className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setDrawerOpen(false);
+                                  setConfirmId(item.id);
+                                }}
+                                className="p-2.5 text-red-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all"
+                              >
+                                <Trash weight="thin" className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
                         )}
-                      </div>
-                      <div className="flex gap-1.5 shrink-0 ml-3">
-                        <button
-                          onClick={() => {
-                            setForm(toForm(item));
-                            setEditId(item.id);
-                            setDrawerOpen(true);
-                          }}
-                          className="p-2.5 text-fg/60 hover:text-fg hover:bg-hover-bg rounded-lg transition-all"
-                        >
-                          <PencilSimple weight="thin" className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => {
-                            setDrawerOpen(false);
-                            setConfirmId(item.id);
-                          }}
-                          className="p-2.5 text-red-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all"
-                        >
-                          <Trash weight="thin" className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </Draggable>
-              ))}
-              {provided.placeholder}
+                      </Draggable>
+                    ))}
+                    {provided.placeholder}
+                  </div>
+                )}
+              </Droppable>
             </div>
-          )}
-        </Droppable>
+          ))}
+        </div>
       </DragDropContext>
 
       {items.length === 0 && (
@@ -346,14 +374,23 @@ export default function PublicationsPage() {
             <div className="space-y-1.5">
               <label className="text-xs text-fg/50">Venues</label>
               <p className="text-[11px] text-fg/40">
-                One entry per appearance: main track, workshop, journal extension, arXiv, or a
-                submission under review.
+                One entry per appearance: main track, workshop, journal extension, arXiv, a
+                submission under review, or the venue you're writing for.
               </p>
               <VenuesEditor
                 venues={form.venues}
                 onChange={(v) => s("venues", v)}
                 inputCls={inputCls}
               />
+              <p className="text-[11px] text-fg/40">
+                Listed under{" "}
+                <span className="text-fg/70">
+                  {PUBLICATION_SECTION_LABELS[publicationSection(form.venues)]}
+                </span>
+                . A paper is Published once any non-preprint venue is accepted or published, Under
+                review while a submission is pending, a Preprint when it's only on arXiv/SSRN, and
+                In preparation otherwise.
+              </p>
             </div>
             <div className="space-y-1.5">
               <label className="text-xs text-fg/50">

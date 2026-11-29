@@ -17,6 +17,7 @@ import {
   stacks,
   tils,
 } from "@/db/schema";
+import { PUBLICATION_SECTION_LABELS, publicationSection } from "@/lib/publications";
 import { resolveRefLinks } from "@/lib/research";
 import { stripHtml } from "@/lib/seo";
 
@@ -164,7 +165,12 @@ export async function loadContext() {
       ...p,
       page: published ? `/projects/${id}` : null,
     })),
-    allPublications,
+    // Say outright where each paper stands, so a submission is never
+    // described as published.
+    allPublications: allPublications.map((p) => ({
+      ...p,
+      stage: PUBLICATION_SECTION_LABELS[publicationSection(p.venues ?? [])],
+    })),
     allBooks,
     recentTils,
     recentMedia,

@@ -76,7 +76,9 @@ export function VenuesEditor({
               placeholder={
                 v.status === "under_review"
                   ? "Venue (leave blank if anonymous)"
-                  : "NeurIPS, ICML, Nature…"
+                  : v.status === "in_preparation"
+                    ? "Target venue (optional)"
+                    : "NeurIPS, ICML, Nature…"
               }
               className={inputCls}
             />
