@@ -1,7 +1,7 @@
 import { desc, eq, inArray } from "drizzle-orm";
 import { getAwards } from "@/actions/awards";
 import { getShowcasedCv } from "@/actions/cvs";
-import { getResearchForHome } from "@/actions/research";
+import { getResearchForChat } from "@/actions/research";
 import { getHomeSettings } from "@/actions/site-config";
 import { db } from "@/db";
 import {
@@ -17,6 +17,7 @@ import {
   stacks,
   tils,
 } from "@/db/schema";
+import { resolveRefLinks } from "@/lib/research";
 import { stripHtml } from "@/lib/seo";
 
 export async function loadContext() {
@@ -135,13 +136,14 @@ export async function loadContext() {
       .orderBy(gallery.sortOrder),
     // The chat isn't mode-aware; it shares the CV of the default audience.
     getHomeSettings().then((s) => getShowcasedCv(s.defaultMode)),
-    getResearchForHome().then((rows) =>
+    getResearchForChat().then((rows) =>
       rows.map((r) => ({
         title: r.title,
         question: r.question,
         keywords: r.keywords,
-        summary: r.summary,
-        related: r.related.map((x) => `${x.kind}: ${x.title}`),
+        // The chat can't follow `kind:id` links; give it the real URLs.
+        summary: resolveRefLinks(r.summary, r.refs),
+        related: Object.values(r.refs).map((x) => `${x.kind}: ${x.title}`),
       })),
     ),
     getHomeSettings(),

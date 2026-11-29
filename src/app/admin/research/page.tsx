@@ -1,24 +1,24 @@
 "use client";
 
 import { DragDropContext, Draggable, Droppable, type DropResult } from "@hello-pangea/dnd";
-import { DotsSixVertical, PencilSimple, Plus, Star, Trash } from "@phosphor-icons/react";
+import { DotsSixVertical, PencilSimple, Plus, Trash } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   createResearchInterest,
   deleteResearchInterest,
   getRelatableContent,
   getResearchInterests,
+  getResearchStatement,
   reorderResearchInterests,
-  toggleResearchFeatured,
   updateResearchInterest,
 } from "@/actions/research";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Drawer } from "@/components/Drawer";
-import { RelatedPicker } from "@/components/research/RelatedPicker";
+import { RefInserter } from "@/components/research/RefInserter";
+import { ResearchStatementEditor } from "@/components/research/ResearchStatementEditor";
 import { Spinner } from "@/components/Spinner";
-import { MAX_FEATURED_INTERESTS, type RelatedRef } from "@/lib/research";
 
 type Item = Awaited<ReturnType<typeof getResearchInterests>>[number];
 
@@ -28,10 +28,9 @@ interface Form {
   // Comma-separated while editing; split into a list on save.
   keywords: string;
   summary: string;
-  related: RelatedRef[];
 }
 
-const empty: Form = { title: "", question: "", keywords: "", summary: "", related: [] };
+const empty: Form = { title: "", question: "", keywords: "", summary: "" };
 
 const toInput = (f: Form) => ({
   ...f,
@@ -47,10 +46,15 @@ export default function ResearchPage() {
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState<Form>(empty);
   const [confirmId, setConfirmId] = useState<number | null>(null);
+  const summaryRef = useRef<HTMLTextAreaElement>(null);
 
   const { data: items = [], isLoading } = useQuery({
     queryKey: ["research"],
     queryFn: getResearchInterests,
+  });
+  const { data: statement } = useQuery({
+    queryKey: ["research-statement"],
+    queryFn: getResearchStatement,
   });
   const { data: relatable } = useQuery({
     queryKey: ["research-relatable"],
@@ -90,36 +94,6 @@ export default function ResearchPage() {
     onSuccess: () => toast.success("Deleted"),
     onSettled: settle,
   });
-
-  const featureMut = useMutation({
-    mutationFn: ({ id, featured }: { id: number; featured: boolean }) =>
-      toggleResearchFeatured(id, featured),
-    onMutate: async ({ id, featured }) => {
-      await qc.cancelQueries({ queryKey: ["research"] });
-      const prev = qc.getQueryData<Item[]>(["research"]);
-      qc.setQueryData<Item[]>(["research"], (old) =>
-        old?.map((item) => (item.id === id ? { ...item, featured } : item)),
-      );
-      return { prev };
-    },
-    onError: (_err, _data, ctx) => {
-      if (ctx?.prev) qc.setQueryData(["research"], ctx.prev);
-      toast.error("Failed to update");
-    },
-    onSettled: settle,
-  });
-
-  const featuredCount = items.filter((item) => item.featured).length;
-
-  function toggleFeatured(item: Item) {
-    // Checked here as well as server-side so the admin gets a real explanation
-    // instead of a generic action failure.
-    if (!item.featured && featuredCount >= MAX_FEATURED_INTERESTS) {
-      toast.error(`Only ${MAX_FEATURED_INTERESTS} interests can be featured at once`);
-      return;
-    }
-    featureMut.mutate({ id: item.id, featured: !item.featured });
-  }
 
   const reorderMut = useMutation({
     mutationFn: (updates: { id: number; sortOrder: number }[]) => reorderResearchInterests(updates),
@@ -168,8 +142,8 @@ export default function ResearchPage() {
         <div>
           <h1 className="text-lg font-heading">Research Interests</h1>
           <p className="text-[11px] text-fg/40">
-            Shown on the academia home page. Star up to {MAX_FEATURED_INTERESTS} to lead; the rest
-            fold under “more”.
+            The statement is what visitors read. The interests below aren&apos;t shown on the page;
+            they give the Ask chat the fuller story.
           </p>
         </div>
         <button
@@ -184,6 +158,12 @@ export default function ResearchPage() {
           <Plus weight="bold" className="w-4 h-4" />
         </button>
       </div>
+
+      {statement ? (
+        <ResearchStatementEditor initial={statement.markdown} options={relatable} />
+      ) : (
+        <Spinner />
+      )}
 
       <DragDropContext onDragEnd={handleDragEnd}>
         <Droppable droppableId="research">
@@ -208,19 +188,8 @@ export default function ResearchPage() {
                         {item.question && (
                           <p className="text-xs text-fg/60 truncate">{item.question}</p>
                         )}
-                        <p className="text-xs text-fg/50 truncate">
-                          {(item.related ?? []).length} related
-                        </p>
                       </div>
                       <div className="flex gap-1.5 shrink-0 ml-3">
-                        <button
-                          type="button"
-                          onClick={() => toggleFeatured(item)}
-                          title={item.featured ? "Stop leading with this" : "Lead with this"}
-                          className={`p-2.5 rounded-lg transition-all hover:bg-hover-bg ${item.featured ? "text-fg" : "text-fg/30 hover:text-fg/60"}`}
-                        >
-                          <Star weight={item.featured ? "fill" : "thin"} className="w-4 h-4" />
-                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -229,7 +198,6 @@ export default function ResearchPage() {
                               question: item.question,
                               keywords: (item.keywords ?? []).join(", "),
                               summary: item.summary,
-                              related: item.related ?? [],
                             });
                             setEditId(item.id);
                             setDrawerOpen(true);
@@ -298,7 +266,8 @@ export default function ResearchPage() {
                 className={inputCls}
               />
               <p className="text-[11px] text-fg/40">
-                The open question you're chasing — the homepage headline. Empty shows the title.
+                The open question you&apos;re chasing. Not shown on the page; it helps the Ask chat
+                explain this interest.
               </p>
             </div>
             <div className="space-y-1.5">
@@ -309,28 +278,36 @@ export default function ResearchPage() {
                 placeholder="multi-agent systems, coordination, reliability"
                 className={inputCls}
               />
-              <p className="text-[11px] text-fg/40">Comma-separated, up to 6.</p>
+              <p className="text-[11px] text-fg/40">
+                Comma-separated, up to 6. Not shown on the page; used by the Ask chat.
+              </p>
             </div>
             <div className="space-y-1.5">
               <label className="text-xs text-fg/50">Write-up</label>
               <textarea
+                ref={summaryRef}
                 value={form.summary}
                 onChange={(e) => s("summary", e.target.value)}
-                placeholder="What draws you to it, what you've done, what you want to find out. Shown under “Why this matters”."
-                className={`${inputCls} resize-none h-32`}
+                placeholder="What draws you to it, what you've done, what you want to find out."
+                className={`${inputCls} resize-none h-40`}
               />
               <p className="text-[11px] text-fg/40">
-                A few sentences; blank line between paragraphs. Markdown: <code>[text](url)</code>,{" "}
-                <code>**bold**</code>.
+                The fuller story behind this interest, for the Ask chat. Not shown on the page.
+                Markdown: <code>[text](url)</code>, <code>**bold**</code>.
               </p>
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs text-fg/50">Related work</label>
+              <label className="text-xs text-fg/50">Link to your work</label>
+              <p className="text-[11px] text-fg/40">
+                Select a phrase in the write-up, then pick what it cites. The chat gets the real
+                link.
+              </p>
               {relatable ? (
-                <RelatedPicker
+                <RefInserter
                   options={relatable}
-                  value={form.related}
-                  onChange={(v) => s("related", v)}
+                  textareaRef={summaryRef}
+                  value={form.summary}
+                  onChange={(v) => s("summary", v)}
                 />
               ) : (
                 <Spinner />

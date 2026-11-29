@@ -6,7 +6,7 @@ import { getAwards } from "@/actions/awards";
 import { getShowcasedCv } from "@/actions/cvs";
 import { getExploreSections } from "@/actions/explore";
 import { getFeaturedGallery } from "@/actions/gallery";
-import { getResearchForHome } from "@/actions/research";
+import { getResearchStatement } from "@/actions/research";
 import { getHomeSettings } from "@/actions/site-config";
 import { AcademicProfileIcons } from "@/components/AcademicProfileIcons";
 import { AwardsList } from "@/components/AwardsList";
@@ -86,8 +86,7 @@ export const metadata = {
   },
   twitter: {
     title: "Al Jami Islam Anik — Software Engineer",
-    description:
-      "Al Jami Islam Anik — a software engineer and researcher from Dhaka, Bangladesh.",
+    description: "Al Jami Islam Anik — a software engineer and researcher from Dhaka, Bangladesh.",
   },
 };
 
@@ -171,7 +170,7 @@ export default async function Home({ params }: { params: Promise<{ mode: string 
     getExploreSections(),
     Promise.all(Object.values(SOCIAL_URLS).map(fetchCachedSiteMeta)),
     Promise.all(settings.profiles.map((p) => fetchCachedSiteMeta(p.url))),
-    mode === "academia" ? getResearchForHome() : [],
+    mode === "academia" ? getResearchStatement() : null,
     getAwards(),
   ]);
 
@@ -189,7 +188,9 @@ export default async function Home({ params }: { params: Promise<{ mode: string 
     .map((e) => ({ ...e, subtitle: e.location?.split(",")[0]?.trim() ?? "" }));
 
   const sections = {
-    research: <ResearchSection key="research" interests={research} />,
+    research: research && (
+      <ResearchSection key="research" markdown={research.markdown} refs={research.refs} />
+    ),
     projects: <SelectedProjects key="projects" projects={featuredProjects} />,
     posts: (
       <RecentPosts

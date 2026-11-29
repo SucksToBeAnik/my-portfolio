@@ -24,6 +24,8 @@ interface LinkPreviewProps {
   /** Keeps an opened card in the DOM so embedded media is loaded only once. */
   persistPreview?: boolean;
   previewClassName?: string;
+  /** Wrap as plain inline text, so a phrase in a paragraph can break across lines. */
+  inline?: boolean;
 }
 
 interface PreviewData {
@@ -51,6 +53,7 @@ export function LinkPreview({
   previewContent,
   persistPreview = false,
   previewClassName = "w-64",
+  inline = false,
 }: LinkPreviewProps) {
   const [data, setData] = useState<PreviewData | null>(
     preload ? { ...preload, domain: getDomain(url) } : null,
@@ -229,7 +232,7 @@ export function LinkPreview({
 
   return (
     <span
-      className={`relative inline-flex ${className}`}
+      className={`relative ${inline ? "inline" : "inline-flex"} ${className}`}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >

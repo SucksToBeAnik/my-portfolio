@@ -2,14 +2,19 @@
 
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { getConfig, setConfig } from "@/actions/site-config";
 import { db } from "@/db";
 import { microblogs, projects, publications, researchInterests } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
+import { sortVenues, venueTitle } from "@/lib/publications";
 import {
-  MAX_FEATURED_INTERESTS,
+  RESEARCH_STATEMENT_KEY,
   type RelatedItem,
   type RelatedKind,
   type ResearchInterestInput,
+  refKey,
+  refsInMarkdown,
   researchInterestInputSchema as schema,
 } from "@/lib/research";
 import { revalidateHome } from "@/lib/revalidate-home";
@@ -48,17 +53,22 @@ export async function getRelatableContent() {
 }
 
 /**
- * Research interests with their related content resolved to titles and links.
- * References to deleted or unpublished content are dropped.
+ * Looks up the content `kind:id` references point at: a title, link and one
+ * line of context each. Deleted or unpublished content resolves to nothing,
+ * so its phrase renders as plain text.
  */
-export async function getResearchForHome() {
-  const [interests, pubs, posts, projs] = await Promise.all([
-    getResearchInterests(),
+async function loadRefResolver() {
+  const [pubs, posts, projs] = await Promise.all([
     db
-      .select({ id: publications.id, title: publications.title, url: publications.url })
+      .select({
+        id: publications.id,
+        title: publications.title,
+        url: publications.url,
+        venues: publications.venues,
+      })
       .from(publications),
     db
-      .select({ id: microblogs.id, title: microblogs.title })
+      .select({ id: microblogs.id, title: microblogs.title, microview: microblogs.microview })
       .from(microblogs)
       .where(eq(microblogs.published, true)),
     db
@@ -66,6 +76,7 @@ export async function getResearchForHome() {
         id: projects.id,
         title: projects.title,
         url: projects.url,
+        microview: projects.microview,
         published: projects.published,
       })
       .from(projects),
@@ -74,34 +85,90 @@ export async function getResearchForHome() {
   const resolve: Record<RelatedKind, (id: number) => RelatedItem | null> = {
     publication: (id) => {
       const p = pubs.find((x) => x.id === id);
-      return p ? { kind: "publication", title: p.title, href: p.url, external: true } : null;
+      if (!p) return null;
+      const venue = sortVenues(p.venues ?? [])[0];
+      return {
+        kind: "publication",
+        title: p.title,
+        href: p.url,
+        external: true,
+        detail: venue ? venueTitle(venue) || null : null,
+      };
     },
     post: (id) => {
       const p = posts.find((x) => x.id === id);
-      return p ? { kind: "post", title: p.title, href: `/posts/${p.id}`, external: false } : null;
+      return p
+        ? {
+            kind: "post",
+            title: p.title,
+            href: `/posts/${p.id}`,
+            external: false,
+            detail: p.microview,
+          }
+        : null;
     },
     project: (id) => {
       const p = projs.find((x) => x.id === id);
       if (!p) return null;
       // Same rule as SelectedProjects: deep-dive page if published, else the live site.
       return p.published
-        ? { kind: "project", title: p.title, href: `/projects/${p.id}`, external: false }
-        : { kind: "project", title: p.title, href: p.url, external: true };
+        ? {
+            kind: "project",
+            title: p.title,
+            href: `/projects/${p.id}`,
+            external: false,
+            detail: p.microview,
+          }
+        : { kind: "project", title: p.title, href: p.url, external: true, detail: p.microview };
     },
   };
 
+  return (markdown: string) => {
+    const refs: Record<string, RelatedItem> = {};
+    for (const ref of refsInMarkdown(markdown)) {
+      const item = resolve[ref.kind](ref.id);
+      if (item) refs[refKey(ref)] = item;
+    }
+    return refs;
+  };
+}
+
+/** The home page's research statement, with the content it cites resolved. */
+export async function getResearchStatement() {
+  const [markdown, resolveRefs] = await Promise.all([
+    getConfig(RESEARCH_STATEMENT_KEY),
+    loadRefResolver(),
+  ]);
+  const text = markdown?.trim() ?? "";
+  return { markdown: text, refs: resolveRefs(text) };
+}
+
+export async function saveResearchStatement(markdown: string) {
+  await requireAdmin();
+  // setConfig revalidates the home page.
+  await setConfig(RESEARCH_STATEMENT_KEY, z.string().trim().max(4000).parse(markdown));
+  revalidatePath("/admin/research");
+}
+
+/** Research interests with their cited content resolved, as context for the Ask chat. */
+export async function getResearchForChat() {
+  const [interests, resolveRefs] = await Promise.all([getResearchInterests(), loadRefResolver()]);
   return interests.map((r) => ({
     id: r.id,
     title: r.title,
     question: r.question,
     keywords: r.keywords ?? [],
     summary: r.summary,
-    featured: r.featured ?? false,
-    related: (r.related ?? [])
-      .map((ref) => resolve[ref.kind](ref.id))
-      .filter((x): x is RelatedItem => x !== null),
+    refs: resolveRefs(r.summary),
   }));
 }
+
+// `related` mirrors the write-up's inline references, so it can't drift from
+// what the page actually cites.
+const withRelated = (parsed: ReturnType<typeof schema.parse>) => ({
+  ...parsed,
+  related: refsInMarkdown(parsed.summary),
+});
 
 export async function createResearchInterest(data: ResearchInterestInput) {
   await requireAdmin();
@@ -110,7 +177,7 @@ export async function createResearchInterest(data: ResearchInterestInput) {
     .select({ max: sql<number>`max(${researchInterests.sortOrder})` })
     .from(researchInterests)
     .then((r) => r[0]?.max ?? -1);
-  await db.insert(researchInterests).values({ ...parsed, sortOrder: maxOrder + 1 });
+  await db.insert(researchInterests).values({ ...withRelated(parsed), sortOrder: maxOrder + 1 });
   revalidateResearch();
 }
 
@@ -119,27 +186,8 @@ export async function updateResearchInterest(id: number, data: ResearchInterestI
   const parsed = schema.parse(data);
   await db
     .update(researchInterests)
-    .set({ ...parsed, updatedAt: new Date() })
+    .set({ ...withRelated(parsed), updatedAt: new Date() })
     .where(eq(researchInterests.id, id));
-  revalidateResearch();
-}
-
-export async function toggleResearchFeatured(id: number, featured: boolean) {
-  await requireAdmin();
-
-  // The homepage leads with a few interests, so featuring is capped.
-  if (featured) {
-    const count = await db
-      .select({ n: sql<number>`count(*)` })
-      .from(researchInterests)
-      .where(eq(researchInterests.featured, true))
-      .then((r) => r[0]?.n ?? 0);
-    if (count >= MAX_FEATURED_INTERESTS) {
-      throw new Error(`Only ${MAX_FEATURED_INTERESTS} interests can be featured at once.`);
-    }
-  }
-
-  await db.update(researchInterests).set({ featured }).where(eq(researchInterests.id, id));
   revalidateResearch();
 }
 
